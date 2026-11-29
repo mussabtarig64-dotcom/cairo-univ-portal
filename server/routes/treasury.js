@@ -55,6 +55,39 @@ const handleReceiptUpload = (req, res, next) => {
   }
 };
 
+const isValidObjectId = (id) =>
+  Boolean(id && mongoose.Types.ObjectId.isValid(String(id)) && /^[a-fA-F0-9]{24}$/.test(String(id)));
+
+const resolveUserRecord = async (userPayload = {}) => {
+  const rawId = userPayload._id || userPayload.id;
+  if (isValidObjectId(rawId)) {
+    const byId = await User.findById(rawId).select('_id fullName name email role isAdmin status').lean();
+    if (byId) return byId;
+  }
+  if (userPayload.email) {
+    const byEmail = await User.findOne({ email: String(userPayload.email).toLowerCase().trim() })
+      .select('_id fullName name email role isAdmin status')
+      .lean();
+    if (byEmail) return byEmail;
+  }
+  const nameToFind = userPayload.fullName || userPayload.name;
+  if (nameToFind) {
+    const byName = await User.findOne({
+      $or: [{ fullName: nameToFind }, { name: nameToFind }],
+    })
+      .select('_id fullName name email role isAdmin status')
+      .lean();
+    if (byName) return byName;
+  }
+  if (userPayload.isAdmin || userPayload.role === 'admin') {
+    const adminUser = await User.findOne({ $or: [{ role: 'admin' }, { isAdmin: true }] })
+      .select('_id fullName name email role isAdmin status')
+      .lean();
+    if (adminUser) return adminUser;
+  }
+  return null;
+};
+
 // ─── Middleware: requireAuth ────────────────────────────────────────────────────
 const requireAuth = async (req, res, next) => {
   try {
@@ -64,9 +97,12 @@ const requireAuth = async (req, res, next) => {
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim();
     if (!token) return res.status(401).json({ success: false, message: 'تسجيل الدخول مطلوب.' });
 
-    // Admin shortcut tokens
+    // Admin shortcut tokens -> resolve real MongoDB admin User if available
     if (token.startsWith('ssa_token_admin_') || token === 'admin' || token === 'admin_token') {
-      req.user = { role: 'admin', isAdmin: true };
+      const adminUser = await resolveUserRecord({ role: 'admin', isAdmin: true });
+      req.user = adminUser
+        ? { ...adminUser, role: 'admin', isAdmin: true }
+        : { role: 'admin', isAdmin: true, fullName: 'إدارة الرابطة', name: 'إدارة الرابطة' };
       return next();
     }
 
@@ -76,7 +112,7 @@ const requireAuth = async (req, res, next) => {
       const possibleId = parts[2];
       if (possibleId && possibleId.match(/^[a-fA-F0-9]{24}$/)) {
         try {
-          const found = await User.findById(possibleId).select('_id fullName name role isAdmin status').lean();
+          const found = await User.findById(possibleId).select('_id fullName name email role isAdmin status').lean();
           if (found) { req.user = found; return next(); }
         } catch (dbErr) {
           console.warn('[Treasury] requireAuth DB lookup error:', dbErr.message);
@@ -91,7 +127,8 @@ const requireAuth = async (req, res, next) => {
         const jwt = require('jsonwebtoken');
         const JWT_SECRET = process.env.JWT_SECRET || 'ssa_default_fallback_jwt_secret_key_2026';
         const decoded = jwt.verify(token, JWT_SECRET);
-        req.user = decoded;
+        const resolved = await resolveUserRecord(decoded);
+        req.user = resolved ? { ...decoded, ...resolved } : decoded;
         return next();
       } catch {
         return res.status(401).json({ success: false, message: 'انتهت صلاحية الجلسة، يرجى إعادة تسجيل الدخول.' });
@@ -221,18 +258,50 @@ router.get('/weeks', async (req, res) => {
       .select('_id fullName name')
       .lean();
 
-    // Map contributions by student id
+    // Map contributions by student id AND fallback by normalized studentName (for legacy null student)
     const contribMap = {};
+    const contribByName = {};
+    const normName = (n) => (n || '').trim().toLowerCase();
+
     contributions.forEach((c) => {
-      const id = String(c.student);
-      if (!contribMap[id]) contribMap[id] = [];
-      contribMap[id].push(c);
+      if (c.student) {
+        const id = String(c.student);
+        if (!contribMap[id]) contribMap[id] = [];
+        contribMap[id].push(c);
+      } else if (c.studentName) {
+        const key = normName(c.studentName);
+        if (!contribByName[key]) contribByName[key] = [];
+        contribByName[key].push(c);
+      }
+    });
+
+    // Student totals (overall, all weeks) with studentName fallback
+    const allApproved = await TreasuryContribution.find({ status: 'approved' })
+      .select('student studentName amount')
+      .lean();
+    const totalsById = {};
+    const totalsByName = {};
+    allApproved.forEach((c) => {
+      if (c.student) {
+        const id = String(c.student);
+        totalsById[id] = (totalsById[id] || 0) + (c.amount || 0);
+      } else if (c.studentName) {
+        const key = normName(c.studentName);
+        totalsByName[key] = (totalsByName[key] || 0) + (c.amount || 0);
+      }
     });
 
     // Build status board
     const board = allStudents.map((s) => {
       const id = String(s._id);
-      const stuContribs = contribMap[id] || [];
+      const fullKey = normName(s.fullName);
+      const shortKey = normName(s.name);
+      const stuContribs = [
+        ...(contribMap[id] || []),
+        ...(fullKey ? (contribByName[fullKey] || []) : []),
+        ...(shortKey && shortKey !== fullKey ? (contribByName[shortKey] || []) : []),
+      ];
+
       let status = 'unpaid';
       let contribution = null;
       if (stuContribs.length > 0) {
@@ -242,23 +311,20 @@ router.get('/weeks', async (req, res) => {
         else if (pending) { status = 'pending'; contribution = pending; }
         else { status = 'rejected'; contribution = stuContribs[0]; }
       }
+
+      const totalPaid =
+        (totalsById[id] || 0) +
+        (fullKey ? (totalsByName[fullKey] || 0) : 0) +
+        (shortKey && shortKey !== fullKey ? (totalsByName[shortKey] || 0) : 0);
+
       return {
         studentId: id,
         studentName: s.fullName || s.name || 'طالب',
         status,
         contribution,
+        totalPaid,
       };
     });
-
-    // Student totals (overall, all weeks)
-    const totals = await TreasuryContribution.aggregate([
-      { $match: { status: 'approved' } },
-      { $group: { _id: '$student', total: { $sum: '$amount' } } },
-    ]);
-    const totalsMap = {};
-    totals.forEach((t) => { totalsMap[String(t._id)] = t.total; });
-
-    board.forEach((row) => { row.totalPaid = totalsMap[row.studentId] || 0; });
 
     return res.json({
       success: true,
@@ -298,16 +364,23 @@ router.get('/contributions', requireAdmin, async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════════
 //  4. GET /api/treasury/my-contributions  — Logged-in student's own contributions
 // ══════════════════════════════════════════════════════════════════════════════
-const isValidObjectId = (id) =>
-  Boolean(id && mongoose.Types.ObjectId.isValid(String(id)) && /^[a-fA-F0-9]{24}$/.test(String(id)));
-
 router.get('/my-contributions', requireAuth, async (req, res) => {
   try {
     const rawUserId = req.user?._id || req.user?.id;
-    if (!isValidObjectId(rawUserId)) {
+    const validUserId = isValidObjectId(rawUserId) ? rawUserId : null;
+    const nameCandidates = [req.user?.fullName, req.user?.name].filter(Boolean);
+
+    const orFilters = [];
+    if (validUserId) orFilters.push({ student: validUserId });
+    if (nameCandidates.length > 0) {
+      orFilters.push({ student: null, studentName: { $in: nameCandidates } });
+    }
+
+    if (orFilters.length === 0) {
       return res.json({ success: true, data: [], totalPaid: 0 });
     }
-    const contributions = await TreasuryContribution.find({ student: rawUserId })
+
+    const contributions = await TreasuryContribution.find({ $or: orFilters })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -326,7 +399,8 @@ router.get('/my-contributions', requireAuth, async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════════
 router.post('/contributions', requireAuth, handleReceiptUpload, async (req, res) => {
   try {
-    const rawUserId = req.user?._id || req.user?.id;
+    const resolvedUser = await resolveUserRecord(req.user || {});
+    const rawUserId = resolvedUser?._id || req.user?._id || req.user?.id;
     const validStudentId = isValidObjectId(rawUserId) ? rawUserId : null;
     const { weekLabel, amount, paymentMethod } = req.body || {};
 
@@ -367,14 +441,12 @@ router.post('/contributions', requireAuth, handleReceiptUpload, async (req, res)
     }
 
     // Fetch student name safely (fallback for admin shortcut tokens)
-    let studentName = req.user?.fullName || req.user?.name || '';
-    if (validStudentId) {
-      const student = await User.findById(validStudentId).select('fullName name').lean();
-      studentName = student?.fullName || student?.name || studentName;
-    }
-    if (!studentName) {
-      studentName = (req.user?.isAdmin || req.user?.role === 'admin') ? 'إدارة الرابطة' : 'طالب';
-    }
+    const studentName =
+      resolvedUser?.fullName ||
+      resolvedUser?.name ||
+      req.user?.fullName ||
+      req.user?.name ||
+      ((req.user?.isAdmin || req.user?.role === 'admin') ? 'إدارة الرابطة' : 'طالب');
 
     const contribution = await TreasuryContribution.create({
       student: validStudentId,

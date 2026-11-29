@@ -275,10 +275,12 @@ export default function TreasuryHub() {
         setSubmitMsg('✅ ' + d.message);
         setShowSubmitModal(false);
         setSubmitFile(null);
-        fetchSummary();
-        fetchMyContribs();
-        fetchWeekData(selectedWeek);
-        if (isAdmin) fetchPendingContribs();
+        await Promise.all([
+          fetchSummary(),
+          fetchMyContribs(),
+          fetchWeekData(selectedWeek),
+          isAdmin ? fetchPendingContribs() : Promise.resolve(),
+        ]);
         showToast('تم إرسال الإيصال بنجاح وهو قيد المراجعة.');
       } else {
         setSubmitMsg('⚠️ ' + (d?.message || 'حدث خطأ.'));
@@ -299,9 +301,12 @@ export default function TreasuryHub() {
       });
       if (d?.success) {
         showToast(d.message);
-        fetchPendingContribs();
-        fetchSummary();
-        fetchWeekData(selectedWeek);
+        await Promise.all([
+          fetchSummary(),
+          fetchWeekData(selectedWeek),
+          fetchMyContribs(),
+          fetchPendingContribs(),
+        ]);
       } else {
         showToast('⚠️ ' + (d?.message || 'حدث خطأ.'));
       }
