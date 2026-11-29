@@ -40,6 +40,7 @@ const FAQ = lazy(() => import('./pages/FAQ'));
 const Contact = lazy(() => import('./pages/Contact'));
 const DigitalIDPage = lazy(() => import('./pages/DigitalIDPage'));
 const SiteStory = lazy(() => import('./pages/SiteStory'));
+const TreasuryHub = lazy(() => import('./pages/TreasuryHub'));
 
 // Lazy-loaded non-critical widgets
 const FloatingAIChatWidget = lazy(() => import('./components/FloatingAIChatWidget'));
@@ -98,6 +99,8 @@ function MainAppLayout() {
             <Route path="/sports" element={<SportsHub />} />
             <Route path="/sudan" element={<SudanPortal />} />
             <Route path="/social" element={<SocialHub />} />
+            <Route path="/treasury" element={<TreasuryHub />} />
+            <Route path="/sanad" element={<TreasuryHub />} />
             <Route path="/events" element={<EventsHub />} />
             <Route path="/media" element={<MediaHub />} />
             <Route path="/achievements" element={<AchievementsHub />} />

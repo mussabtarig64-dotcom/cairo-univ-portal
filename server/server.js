@@ -19,6 +19,7 @@ const cmsRoutes = require('./routes/cms');
 const notificationsRoutes = require('./routes/notifications');
 const advisorPromptsRoutes = require('./routes/advisorPrompts');
 const initiativesRoutes = require('./routes/initiatives');
+const treasuryRoutes = require('./routes/treasury');
 
 const app = express();
 
@@ -198,6 +199,9 @@ app.use('/advisor-prompts', advisorPromptsRoutes);
 
 app.use('/api/initiatives', initiativesRoutes);
 app.use('/initiatives', initiativesRoutes);
+
+app.use('/api/treasury', treasuryRoutes);
+app.use('/treasury', treasuryRoutes);
 
 // مسار فحص صحة الخادم وقاعدة البيانات (Health Check & Render Ping)
 app.get('/', (req, res) => {
