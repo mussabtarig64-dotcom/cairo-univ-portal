@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const multer = require('multer');
 const TreasuryContribution = require('../models/TreasuryContribution');
 const TreasuryExpense = require('../models/TreasuryExpense');
@@ -297,10 +298,16 @@ router.get('/contributions', requireAdmin, async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════════
 //  4. GET /api/treasury/my-contributions  — Logged-in student's own contributions
 // ══════════════════════════════════════════════════════════════════════════════
+const isValidObjectId = (id) =>
+  Boolean(id && mongoose.Types.ObjectId.isValid(String(id)) && /^[a-fA-F0-9]{24}$/.test(String(id)));
+
 router.get('/my-contributions', requireAuth, async (req, res) => {
   try {
-    const userId = req.user._id || req.user.id;
-    const contributions = await TreasuryContribution.find({ student: userId })
+    const rawUserId = req.user?._id || req.user?.id;
+    if (!isValidObjectId(rawUserId)) {
+      return res.json({ success: true, data: [], totalPaid: 0 });
+    }
+    const contributions = await TreasuryContribution.find({ student: rawUserId })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -319,26 +326,29 @@ router.get('/my-contributions', requireAuth, async (req, res) => {
 // ══════════════════════════════════════════════════════════════════════════════
 router.post('/contributions', requireAuth, handleReceiptUpload, async (req, res) => {
   try {
-    const userId = req.user._id || req.user.id;
-    const { weekLabel, amount, paymentMethod } = req.body;
+    const rawUserId = req.user?._id || req.user?.id;
+    const validStudentId = isValidObjectId(rawUserId) ? rawUserId : null;
+    const { weekLabel, amount, paymentMethod } = req.body || {};
 
     if (!weekLabel) return res.status(400).json({ success: false, message: 'تحديد الأسبوع مطلوب.' });
     if (!paymentMethod) return res.status(400).json({ success: false, message: 'طريقة الدفع مطلوبة.' });
 
-    // Prevent duplicate active submission for same student + week
-    const existing = await TreasuryContribution.findOne({
-      student: userId,
-      weekLabel,
-      status: { $in: ['pending', 'approved'] },
-    });
-    if (existing) {
-      return res.status(409).json({
-        success: false,
-        message:
-          existing.status === 'approved'
-            ? 'لقد تم تأكيد مساهمتك لهذا الأسبوع مسبقاً.'
-            : 'لديك طلب مساهمة قيد المراجعة لهذا الأسبوع.',
+    // Prevent duplicate active submission for same student + week (when student ObjectId exists)
+    if (validStudentId) {
+      const existing = await TreasuryContribution.findOne({
+        student: validStudentId,
+        weekLabel,
+        status: { $in: ['pending', 'approved'] },
       });
+      if (existing) {
+        return res.status(409).json({
+          success: false,
+          message:
+            existing.status === 'approved'
+              ? 'لقد تم تأكيد مساهمتك لهذا الأسبوع مسبقاً.'
+              : 'لديك طلب مساهمة قيد المراجعة لهذا الأسبوع.',
+        });
+      }
     }
 
     // Upload receipt if provided
@@ -356,16 +366,22 @@ router.post('/contributions', requireAuth, handleReceiptUpload, async (req, res)
       }
     }
 
-    // Fetch student name
-    const student = await User.findById(userId).select('fullName name').lean();
-    const studentName = student?.fullName || student?.name || 'طالب';
+    // Fetch student name safely (fallback for admin shortcut tokens)
+    let studentName = req.user?.fullName || req.user?.name || '';
+    if (validStudentId) {
+      const student = await User.findById(validStudentId).select('fullName name').lean();
+      studentName = student?.fullName || student?.name || studentName;
+    }
+    if (!studentName) {
+      studentName = (req.user?.isAdmin || req.user?.role === 'admin') ? 'إدارة الرابطة' : 'طالب';
+    }
 
     const contribution = await TreasuryContribution.create({
-      student: userId,
+      student: validStudentId,
       studentName,
-      weekLabel,
+      weekLabel: String(weekLabel).trim(),
       amount: Number(amount) || 20,
-      paymentMethod,
+      paymentMethod: String(paymentMethod).trim(),
       receiptUrl,
       status: 'pending',
     });
@@ -399,7 +415,8 @@ router.patch('/contributions/:id/review', requireAdmin, async (req, res) => {
       return res.status(409).json({ success: false, message: 'تمت مراجعة هذه المساهمة مسبقاً.' });
     }
 
-    const reviewerId = req.user._id || req.user.id || null;
+    const rawReviewerId = req.user?._id || req.user?.id || null;
+    const reviewerId = isValidObjectId(rawReviewerId) ? rawReviewerId : null;
     contribution.status = action === 'approve' ? 'approved' : 'rejected';
     contribution.reviewedBy = reviewerId;
     contribution.reviewedAt = new Date();
