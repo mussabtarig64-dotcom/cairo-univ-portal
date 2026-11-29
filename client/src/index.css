@@ -6,6 +6,20 @@
   --color-bg-card: #0B1221;
   --color-accent: #fbbf24;
   --theme-transition-duration: 0.35s;
+  color-scheme: dark;
+}
+
+/* Dark-mode native dropdown fix for Windows/Chrome/Edge */
+select {
+  color-scheme: dark;
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
+select option,
+select optgroup {
+  background-color: #0f172a;
+  color: #f8fafc;
 }
 
 *,

@@ -27,8 +27,18 @@ function formatDate(d) {
 }
 
 function getAuthHeaders() {
-  const token = localStorage.getItem('token') || localStorage.getItem('ssa_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  const token =
+    localStorage.getItem('token') ||
+    localStorage.getItem('ssa_token') ||
+    (localStorage.getItem('currentUser')
+      ? JSON.parse(localStorage.getItem('currentUser') || '{}').token
+      : '') ||
+    '';
+  if (!token) return {};
+  return {
+    Authorization: `Bearer ${token}`,
+    'x-auth-token': token,
+  };
 }
 
 // ─── CopyButton ──────────────────────────────────────────────────────────────
@@ -1111,7 +1121,8 @@ function ModalOverlay({ children, onClose }) {
         onClick={(e) => e.stopPropagation()}
         style={{
           background: '#0f172a', border: '1px solid rgba(245,158,11,0.2)',
-          borderRadius: '20px', padding: '28px', width: '100%',
+          borderRadius: '20px', padding: '28px',
+          width: '100%', maxWidth: '480px', margin: '0 auto',
           boxShadow: '0 20px 60px rgba(0,0,0,0.6)',
           maxHeight: '90vh', overflowY: 'auto', direction: 'rtl',
         }}
