@@ -18,6 +18,8 @@ if (process.env.CLOUDINARY_URL) {
  */
 const ALLOWED_DOCUMENT_MIME_TYPES = [
   'image/jpeg',
+  'image/pjpeg',
+  'image/jfif',
   'image/png',
   'image/webp',
   'application/pdf',

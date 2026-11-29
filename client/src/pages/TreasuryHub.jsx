@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import axios from 'axios';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE } from '../config/api';
 import {
@@ -26,20 +27,34 @@ function formatDate(d) {
   return new Date(d).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-function getAuthHeaders() {
-  const token =
-    localStorage.getItem('token') ||
-    localStorage.getItem('ssa_token') ||
-    (localStorage.getItem('currentUser')
-      ? JSON.parse(localStorage.getItem('currentUser') || '{}').token
-      : '') ||
-    '';
-  if (!token) return {};
-  return {
-    Authorization: `Bearer ${token}`,
-    'x-auth-token': token,
-  };
+function getStoredToken() {
+  try {
+    return (
+      localStorage.getItem('token') ||
+      localStorage.getItem('ssa_token') ||
+      (localStorage.getItem('currentUser')
+        ? JSON.parse(localStorage.getItem('currentUser') || '{}').token
+        : '') ||
+      ''
+    );
+  } catch {
+    return '';
+  }
 }
+
+const api = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+});
+
+api.interceptors.request.use((config) => {
+  const token = getStoredToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+    config.headers['x-auth-token'] = token;
+  }
+  return config;
+});
 
 // ─── CopyButton ──────────────────────────────────────────────────────────────
 function CopyButton({ value, label = 'نسخ' }) {
@@ -192,27 +207,24 @@ export default function TreasuryHub() {
   const fetchSummary = useCallback(async () => {
     setLoadingSummary(true);
     try {
-      const r = await fetch(`${API_BASE}/treasury/summary`);
-      const d = await r.json();
-      if (d.success) setSummary(d.data);
+      const { data: d } = await api.get('/treasury/summary');
+      if (d?.success) setSummary(d.data);
     } catch { /* silent */ } finally { setLoadingSummary(false); }
   }, []);
 
   const fetchWeekData = useCallback(async (week) => {
     setLoadingWeek(true);
     try {
-      const r = await fetch(`${API_BASE}/treasury/weeks?week=${week}`);
-      const d = await r.json();
-      if (d.success) setWeekData(d.data);
+      const { data: d } = await api.get('/treasury/weeks', { params: { week } });
+      if (d?.success) setWeekData(d.data);
     } catch { /* silent */ } finally { setLoadingWeek(false); }
   }, []);
 
   const fetchExpenses = useCallback(async () => {
     setLoadingExpenses(true);
     try {
-      const r = await fetch(`${API_BASE}/treasury/expenses`);
-      const d = await r.json();
-      if (d.success) setExpenses(d.data);
+      const { data: d } = await api.get('/treasury/expenses');
+      if (d?.success) setExpenses(d.data);
     } catch { /* silent */ } finally { setLoadingExpenses(false); }
   }, []);
 
@@ -220,18 +232,16 @@ export default function TreasuryHub() {
     if (!isAdmin) return;
     setLoadingAdmin(true);
     try {
-      const r = await fetch(`${API_BASE}/treasury/contributions?status=pending`, { headers: getAuthHeaders() });
-      const d = await r.json();
-      if (d.success) setPendingContribs(d.data);
+      const { data: d } = await api.get('/treasury/contributions', { params: { status: 'pending' } });
+      if (d?.success) setPendingContribs(d.data);
     } catch { /* silent */ } finally { setLoadingAdmin(false); }
   }, [isAdmin]);
 
   const fetchMyContribs = useCallback(async () => {
     if (!user) return;
     try {
-      const r = await fetch(`${API_BASE}/treasury/my-contributions`, { headers: getAuthHeaders() });
-      const d = await r.json();
-      if (d.success) { setMyContribs(d.data); setMyTotalPaid(d.totalPaid || 0); }
+      const { data: d } = await api.get('/treasury/my-contributions');
+      if (d?.success) { setMyContribs(d.data); setMyTotalPaid(d.totalPaid || 0); }
     } catch { /* silent */ }
   }, [user]);
 
@@ -260,11 +270,8 @@ export default function TreasuryHub() {
       fd.append('paymentMethod', submitForm.paymentMethod);
       if (submitFile) fd.append('receipt', submitFile);
 
-      const r = await fetch(`${API_BASE}/treasury/contributions`, {
-        method: 'POST', headers: getAuthHeaders(), body: fd,
-      });
-      const d = await r.json();
-      if (d.success) {
+      const { data: d } = await api.post('/treasury/contributions', fd);
+      if (d?.success) {
         setSubmitMsg('✅ ' + d.message);
         setShowSubmitModal(false);
         setSubmitFile(null);
@@ -274,30 +281,33 @@ export default function TreasuryHub() {
         if (isAdmin) fetchPendingContribs();
         showToast('تم إرسال الإيصال بنجاح وهو قيد المراجعة.');
       } else {
-        setSubmitMsg('⚠️ ' + (d.message || 'حدث خطأ.'));
+        setSubmitMsg('⚠️ ' + (d?.message || 'حدث خطأ.'));
       }
-    } catch { setSubmitMsg('⚠️ تعذّر الاتصال بالخادم.'); }
+    } catch (err) {
+      const errMsg = err?.response?.data?.message || err?.message || 'تعذّر الاتصال بالخادم.';
+      setSubmitMsg('⚠️ ' + errMsg);
+    }
     finally { setSubmitLoading(false); }
   }
 
   // ── Admin: Review contribution ───────────────────────────────────────────────
   async function handleReview(id, action, reason = '') {
     try {
-      const r = await fetch(`${API_BASE}/treasury/contributions/${id}/review`, {
-        method: 'PATCH',
-        headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, rejectionReason: reason }),
+      const { data: d } = await api.patch(`/treasury/contributions/${id}/review`, {
+        action,
+        rejectionReason: reason,
       });
-      const d = await r.json();
-      if (d.success) {
+      if (d?.success) {
         showToast(d.message);
         fetchPendingContribs();
         fetchSummary();
         fetchWeekData(selectedWeek);
       } else {
-        showToast('⚠️ ' + (d.message || 'حدث خطأ.'));
+        showToast('⚠️ ' + (d?.message || 'حدث خطأ.'));
       }
-    } catch { showToast('⚠️ تعذّر الاتصال.'); }
+    } catch (err) {
+      showToast('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال.'));
+    }
   }
 
   // ── Admin: Add Expense ────────────────────────────────────────────────────────
@@ -314,11 +324,8 @@ export default function TreasuryHub() {
       Object.entries(expenseForm).forEach(([k, v]) => fd.append(k, v));
       if (expenseFile) fd.append('receipt', expenseFile);
 
-      const r = await fetch(`${API_BASE}/treasury/expenses`, {
-        method: 'POST', headers: getAuthHeaders(), body: fd,
-      });
-      const d = await r.json();
-      if (d.success) {
+      const { data: d } = await api.post('/treasury/expenses', fd);
+      if (d?.success) {
         setShowExpenseModal(false);
         setExpenseForm({ title: '', category: 'أخرى', amount: '', description: '' });
         setExpenseFile(null);
@@ -326,9 +333,11 @@ export default function TreasuryHub() {
         fetchSummary();
         showToast('تم تسجيل المصروف وخصمه من الخزينة.');
       } else {
-        setExpenseMsg('⚠️ ' + (d.message || 'حدث خطأ.'));
+        setExpenseMsg('⚠️ ' + (d?.message || 'حدث خطأ.'));
       }
-    } catch { setExpenseMsg('⚠️ تعذّر الاتصال.'); }
+    } catch (err) {
+      setExpenseMsg('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال.'));
+    }
     finally { setExpenseLoading(false); }
   }
 
@@ -336,11 +345,12 @@ export default function TreasuryHub() {
   async function handleDeleteExpense(id) {
     if (!window.confirm('هل أنت متأكد من حذف هذا المصروف؟')) return;
     try {
-      const r = await fetch(`${API_BASE}/treasury/expenses/${id}`, { method: 'DELETE', headers: getAuthHeaders() });
-      const d = await r.json();
-      if (d.success) { fetchExpenses(); fetchSummary(); showToast('تم حذف المصروف.'); }
-      else showToast('⚠️ ' + d.message);
-    } catch { showToast('⚠️ تعذّر الاتصال.'); }
+      const { data: d } = await api.delete(`/treasury/expenses/${id}`);
+      if (d?.success) { fetchExpenses(); fetchSummary(); showToast('تم حذف المصروف.'); }
+      else showToast('⚠️ ' + (d?.message || 'حدث خطأ.'));
+    } catch (err) {
+      showToast('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال.'));
+    }
   }
 
   // ── Filtered board rows ──────────────────────────────────────────────────────
@@ -1156,7 +1166,7 @@ function ReceiptFileInput({ file, onChange }) {
           </div>
         )}
       </div>
-      <input ref={ref} type="file" accept="image/*,application/pdf" style={{ display: 'none' }}
+      <input ref={ref} type="file" accept="image/*,.jfif,.jpg,.jpeg,.png,.webp,application/pdf" style={{ display: 'none' }}
         onChange={(e) => onChange(e.target.files?.[0] || null)} />
     </div>
   );

@@ -10,26 +10,48 @@ const {
   ALLOWED_DOCUMENT_MIME_TYPES,
 } = require('../utils/cloudinary');
 
-// ─── Multer in-memory upload (up to 10 MB, same pattern as auth.js) ───────────
+// ─── Multer in-memory upload (up to 10 MB, accepts .jfif/.jpg/.jpeg/.png/.webp/.pdf) ──
+const ALLOWED_EXT_REGEX = /\.(jfif|jpe?g|png|webp|pdf)$/i;
+
 const memoryUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const mime = (file.mimetype || '').toLowerCase().trim();
-    if (ALLOWED_DOCUMENT_MIME_TYPES.includes(mime)) return cb(null, true);
-    cb(new Error(`نوع الملف غير مدعوم (${file.mimetype}). يُرجى رفع صورة JPG/PNG/WEBP أو PDF فقط.`));
+    const origName = (file.originalname || '').toLowerCase().trim();
+    const isMimeAllowed =
+      ALLOWED_DOCUMENT_MIME_TYPES.includes(mime) ||
+      mime === 'image/jfif' ||
+      mime === 'image/pjpeg';
+    const isExtAllowed = ALLOWED_EXT_REGEX.test(origName);
+
+    if (isMimeAllowed || isExtAllowed) {
+      return cb(null, true);
+    }
+    cb(new Error(`نوع الملف غير مدعوم (${file.mimetype || origName}). يُرجى رفع صورة JFIF/JPG/PNG/WEBP أو PDF فقط.`));
   },
 });
 
 const handleReceiptUpload = (req, res, next) => {
-  memoryUpload.single('receipt')(req, res, (err) => {
-    if (err) {
-      if (err.code === 'LIMIT_FILE_SIZE')
-        return res.status(400).json({ success: false, message: 'حجم الملف يتجاوز الحد الأقصى (10 ميجابايت).' });
-      return res.status(400).json({ success: false, message: err.message });
-    }
-    next();
-  });
+  try {
+    memoryUpload.single('receipt')(req, res, (err) => {
+      if (err) {
+        const origin = req.headers.origin;
+        if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({ success: false, message: 'حجم الملف يتجاوز الحد الأقصى (10 ميجابايت).' });
+        }
+        return res.status(400).json({ success: false, message: err.message || 'فشل رفع الملف.' });
+      }
+      next();
+    });
+  } catch (unexpectedErr) {
+    const origin = req.headers.origin;
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    return res.status(400).json({ success: false, message: unexpectedErr.message || 'خطأ في معالجة الملف المرفق.' });
+  }
 };
 
 // ─── Middleware: requireAuth ────────────────────────────────────────────────────

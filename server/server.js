@@ -95,6 +95,8 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'x-auth-token',
+    'X-Auth-Token',
     'Cache-Control',
     'Pragma',
     'Expires',
@@ -107,6 +109,7 @@ const corsOptions = {
   optionsSuccessStatus: 200
 };
 app.use(cors(corsOptions));
+app.options('/{*splat}', cors(corsOptions));
 
 
 
@@ -324,7 +327,7 @@ app.use((err, req, res, next) => {
   }
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Cache-Control, Pragma, Expires, X-Requested-With, Accept, Origin, Range');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-auth-token, X-Auth-Token, Cache-Control, Pragma, Expires, X-Requested-With, Accept, Origin, Range');
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
 
   if (res.headersSent) {
