@@ -30,7 +30,8 @@ import {
   Sun,
   Moon,
   History,
-  Compass
+  Compass,
+  Wallet
 } from 'lucide-react';
 import NotificationCenter from './NotificationCenter';
 
@@ -78,6 +79,7 @@ export default function Navbar() {
     { path: '/majors', label: 'دليل التخصصات', icon: Compass, desc: 'تفاصيل الأقسام ومجالات العمل' },
     { path: '/sports', label: 'الرياضة', icon: Trophy, desc: 'البطولات، الفرق، النتائج والترتيب', badge: 'دوري 2026' },
     { path: '/social', label: 'الاجتماعي', icon: HeartHandshake, desc: 'المبادرات، التطوع، ونظام الأسر' },
+    { path: '/treasury', label: 'الأمانة المالية', icon: Wallet, desc: 'صندوق التكافل وشفافية المساهمات', badge: 'سند' },
     { path: '/events', label: 'الفعاليات', icon: Calendar, desc: 'التسجيل، التقويم، والتغطيات' },
     { path: '/media', label: 'الإعلام', icon: Newspaper, desc: 'البيانات والأخبار الرسمية' },
     { path: '/achievements', label: 'التكريم والإنجازات', icon: Award, desc: 'المتفوقون، المبتكرون، والرياضيون' },
