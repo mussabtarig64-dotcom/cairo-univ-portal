@@ -606,6 +606,7 @@ router.post('/login', async (req, res) => {
       verificationStatus: finalVerificationStatus,
       status: finalStatus,
       role: user.role || 'user',
+      isTreasuryAdmin: Boolean(user.isTreasuryAdmin),
     };
 
     console.log(`✅ Login response for [${cleanEmail}], role: ${userPayload.role}, isPending: ${isPending}`);
@@ -652,6 +653,7 @@ router.get('/status/:email', async (req, res) => {
       verificationStatus: isRejected ? 'rejected' : (isApproved ? 'verified' : (user.verificationStatus || 'pending')),
       status: isRejected ? 'rejected' : (isApproved ? 'approved' : (user.status || 'pending')),
       role: user.role || 'user',
+      isTreasuryAdmin: Boolean(user.isTreasuryAdmin),
       user: {
         _id: user._id,
         fullName: user.fullName || user.name,
@@ -661,6 +663,7 @@ router.get('/status/:email', async (req, res) => {
         verificationStatus: isRejected ? 'rejected' : (isApproved ? 'verified' : (user.verificationStatus || 'pending')),
         status: isRejected ? 'rejected' : (isApproved ? 'approved' : (user.status || 'pending')),
         role: user.role || 'user',
+      isTreasuryAdmin: Boolean(user.isTreasuryAdmin),
       },
     });
   } catch (error) {

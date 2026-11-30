@@ -141,7 +141,7 @@ const requireAuth = async (req, res, next) => {
   }
 };
 
-// ─── Middleware: requireAdmin ───────────────────────────────────────────────────
+// ─── Middleware: requireAdmin (Main Super Admin ONLY) ────────────────────────
 const requireAdmin = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization || req.headers['x-auth-token'] || '';
@@ -157,14 +157,14 @@ const requireAdmin = async (req, res, next) => {
     if (token.startsWith('ssa_token_')) {
       const parts = token.split('_');
       const possibleId = parts[2];
-      if (possibleId) {
-        const found = await User.findById(possibleId).select('role isAdmin').lean();
+      if (possibleId && isValidObjectId(possibleId)) {
+        const found = await User.findById(possibleId).select('_id fullName name email role isAdmin isTreasuryAdmin').lean();
         if (found && (found.role === 'admin' || found.isAdmin === true)) {
           req.user = found;
           return next();
         }
       }
-      return res.status(403).json({ success: false, message: 'غير مصرح: هذا الإجراء للمشرفين فقط.' });
+      return res.status(403).json({ success: false, message: 'غير مصرح: هذا الإجراء مخصص للمشرف العام فقط.' });
     }
 
     if (token.includes('.')) {
@@ -172,8 +172,10 @@ const requireAdmin = async (req, res, next) => {
         const jwt = require('jsonwebtoken');
         const JWT_SECRET = process.env.JWT_SECRET || 'ssa_default_fallback_jwt_secret_key_2026';
         const decoded = jwt.verify(token, JWT_SECRET);
-        if (decoded && (decoded.role === 'admin' || decoded.isAdmin === true)) {
-          req.user = decoded;
+        const resolved = await resolveUserRecord(decoded);
+        const effective = resolved ? { ...decoded, ...resolved } : decoded;
+        if (effective && (effective.role === 'admin' || effective.isAdmin === true)) {
+          req.user = effective;
           return next();
         }
       } catch {
@@ -181,9 +183,57 @@ const requireAdmin = async (req, res, next) => {
       }
     }
 
-    return res.status(403).json({ success: false, message: 'غير مصرح: يلزم صلاحية المشرف.' });
+    return res.status(403).json({ success: false, message: 'غير مصرح: يلزم صلاحية المشرف العام.' });
   } catch (err) {
     return res.status(401).json({ success: false, message: 'خطأ في التحقق من صلاحية المشرف.', error: err.message });
+  }
+};
+
+// ─── Middleware: requireTreasuryAdmin (Main Admin OR Delegated isTreasuryAdmin) ─
+const requireTreasuryAdmin = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization || req.headers['x-auth-token'] || '';
+    if (!authHeader) return res.status(401).json({ success: false, message: 'تسجيل الدخول مطلوب.' });
+
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim();
+
+    if (token.startsWith('ssa_token_admin_') || token === 'admin' || token === 'admin_token') {
+      req.user = { role: 'admin', isAdmin: true, isTreasuryAdmin: true };
+      return next();
+    }
+
+    if (token.startsWith('ssa_token_')) {
+      const parts = token.split('_');
+      const possibleId = parts[2];
+      if (possibleId && isValidObjectId(possibleId)) {
+        const found = await User.findById(possibleId).select('_id fullName name email role isAdmin isTreasuryAdmin').lean();
+        if (found && (found.role === 'admin' || found.isAdmin === true || found.isTreasuryAdmin === true)) {
+          req.user = found;
+          return next();
+        }
+      }
+      return res.status(403).json({ success: false, message: 'غير مصرح: هذا الإجراء مخصص لأعضاء الأمانة المالية والمشرفين فقط.' });
+    }
+
+    if (token.includes('.')) {
+      try {
+        const jwt = require('jsonwebtoken');
+        const JWT_SECRET = process.env.JWT_SECRET || 'ssa_default_fallback_jwt_secret_key_2026';
+        const decoded = jwt.verify(token, JWT_SECRET);
+        const resolved = await resolveUserRecord(decoded);
+        const effective = resolved ? { ...decoded, ...resolved } : decoded;
+        if (effective && (effective.role === 'admin' || effective.isAdmin === true || effective.isTreasuryAdmin === true)) {
+          req.user = effective;
+          return next();
+        }
+      } catch {
+        return res.status(401).json({ success: false, message: 'انتهت صلاحية الجلسة.' });
+      }
+    }
+
+    return res.status(403).json({ success: false, message: 'غير مصرح: يلزم صلاحية الأمانة المالية.' });
+  } catch (err) {
+    return res.status(401).json({ success: false, message: 'خطأ في التحقق من صلاحية الأمانة المالية.', error: err.message });
   }
 };
 
@@ -241,15 +291,19 @@ router.get('/summary', async (req, res) => {
 router.get('/weeks', async (req, res) => {
   try {
     const selectedWeek = req.query.week || getISOWeekKey();
+    const isAllWeeks = selectedWeek === 'all';
 
     // All distinct weeks that have any contribution
     const availableWeeks = await TreasuryContribution.distinct('weekLabel');
-    if (!availableWeeks.includes(selectedWeek)) availableWeeks.unshift(selectedWeek);
+    const currentWeekKey = getISOWeekKey();
+    if (!availableWeeks.includes(currentWeekKey)) availableWeeks.unshift(currentWeekKey);
+    if (!isAllWeeks && !availableWeeks.includes(selectedWeek)) availableWeeks.unshift(selectedWeek);
     availableWeeks.sort().reverse();
 
-    // All contributions for the selected week
-    const contributions = await TreasuryContribution.find({ weekLabel: selectedWeek })
-      .select('student studentName amount status paymentMethod receiptUrl rejectionReason createdAt reviewedAt')
+    // Contributions for the selected week (or all weeks when selectedWeek === 'all')
+    const contribQuery = isAllWeeks ? {} : { weekLabel: selectedWeek };
+    const contributions = await TreasuryContribution.find(contribQuery)
+      .select('student studentName amount status paymentMethod receiptUrl rejectionReason createdAt reviewedAt weekLabel')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -317,6 +371,11 @@ router.get('/weeks', async (req, res) => {
         (fullKey ? (totalsByName[fullKey] || 0) : 0) +
         (shortKey && shortKey !== fullKey ? (totalsByName[shortKey] || 0) : 0);
 
+      // In "all" weeks view, mark as approved if totalPaid > 0
+      if (isAllWeeks && totalPaid > 0) {
+        status = 'approved';
+      }
+
       return {
         studentId: id,
         studentName: s.fullName || s.name || 'طالب',
@@ -332,7 +391,7 @@ router.get('/weeks', async (req, res) => {
         selectedWeek,
         availableWeeks,
         board,
-        currentWeekKey: getISOWeekKey(),
+        currentWeekKey,
       },
     });
   } catch (err) {
@@ -342,9 +401,9 @@ router.get('/weeks', async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  3. GET /api/treasury/contributions  — All contributions (admin only)
+//  3. GET /api/treasury/contributions  — All contributions (admin / treasury admin)
 // ══════════════════════════════════════════════════════════════════════════════
-router.get('/contributions', requireAdmin, async (req, res) => {
+router.get('/contributions', requireTreasuryAdmin, async (req, res) => {
   try {
     const { status, week } = req.query;
     const filter = {};
@@ -470,9 +529,9 @@ router.post('/contributions', requireAuth, handleReceiptUpload, async (req, res)
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  6. PATCH /api/treasury/contributions/:id/review  — Admin approve/reject
+//  6. PATCH /api/treasury/contributions/:id/review  — Admin / Treasury Admin approve/reject
 // ══════════════════════════════════════════════════════════════════════════════
-router.patch('/contributions/:id/review', requireAdmin, async (req, res) => {
+router.patch('/contributions/:id/review', requireTreasuryAdmin, async (req, res) => {
   try {
     const { action, rejectionReason } = req.body; // action: "approve" | "reject"
 
@@ -510,6 +569,43 @@ router.patch('/contributions/:id/review', requireAdmin, async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
+//  6.1 DELETE /api/treasury/contributions/:id  — Delete single contribution
+// ══════════════════════════════════════════════════════════════════════════════
+router.delete('/contributions/:id', requireTreasuryAdmin, async (req, res) => {
+  try {
+    const deleted = await TreasuryContribution.findByIdAndDelete(req.params.id);
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: 'لم يتم العثور على هذه المساهمة.' });
+    }
+    return res.json({ success: true, message: 'تم حذف الإيصال بنجاح وإعادة احتساب الإجمالي.' });
+  } catch (err) {
+    console.error('[Treasury] delete contribution error:', err.message);
+    return res.status(500).json({ success: false, message: 'فشل حذف الإيصال.', error: err.message });
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  6.2 DELETE /api/treasury/reset  — Super Admin ONLY: wipe all test data
+// ══════════════════════════════════════════════════════════════════════════════
+router.delete('/reset', requireAdmin, async (req, res) => {
+  try {
+    const [contribRes, expenseRes] = await Promise.all([
+      TreasuryContribution.deleteMany({}),
+      TreasuryExpense.deleteMany({}),
+    ]);
+    return res.json({
+      success: true,
+      message: 'تم تصفير بيانات الخزينة بالكامل بنجاح.',
+      deletedContributions: contribRes.deletedCount || 0,
+      deletedExpenses: expenseRes.deletedCount || 0,
+    });
+  } catch (err) {
+    console.error('[Treasury] reset error:', err.message);
+    return res.status(500).json({ success: false, message: 'فشل تصفير بيانات الخزينة.', error: err.message });
+  }
+});
+
+// ══════════════════════════════════════════════════════════════════════════════
 //  7. GET /api/treasury/expenses  — Public expense log
 // ══════════════════════════════════════════════════════════════════════════════
 router.get('/expenses', async (req, res) => {
@@ -524,9 +620,9 @@ router.get('/expenses', async (req, res) => {
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  8. POST /api/treasury/expenses  — Admin: record new expense
+//  8. POST /api/treasury/expenses  — Admin / Treasury Admin: record new expense
 // ══════════════════════════════════════════════════════════════════════════════
-router.post('/expenses', requireAdmin, handleReceiptUpload, async (req, res) => {
+router.post('/expenses', requireTreasuryAdmin, handleReceiptUpload, async (req, res) => {
   try {
     const { title, category, amount, description, spentAt } = req.body;
     if (!title) return res.status(400).json({ success: false, message: 'عنوان المصروف مطلوب.' });
@@ -542,6 +638,7 @@ router.post('/expenses', requireAdmin, handleReceiptUpload, async (req, res) => 
       }
     }
 
+    const rawCreatorId = req.user?._id || req.user?.id || null;
     const expense = await TreasuryExpense.create({
       title,
       category: category || 'أخرى',
@@ -549,7 +646,7 @@ router.post('/expenses', requireAdmin, handleReceiptUpload, async (req, res) => 
       description: description || '',
       receiptUrl,
       spentAt: spentAt ? new Date(spentAt) : new Date(),
-      createdBy: req.user._id || req.user.id || null,
+      createdBy: isValidObjectId(rawCreatorId) ? rawCreatorId : null,
     });
 
     return res.status(201).json({ success: true, message: 'تم تسجيل المصروف وخصمه من الخزينة.', data: expense });
@@ -560,9 +657,9 @@ router.post('/expenses', requireAdmin, handleReceiptUpload, async (req, res) => 
 });
 
 // ══════════════════════════════════════════════════════════════════════════════
-//  9. DELETE /api/treasury/expenses/:id  — Admin: remove expense
+//  9. DELETE /api/treasury/expenses/:id  — Admin / Treasury Admin: remove expense
 // ══════════════════════════════════════════════════════════════════════════════
-router.delete('/expenses/:id', requireAdmin, async (req, res) => {
+router.delete('/expenses/:id', requireTreasuryAdmin, async (req, res) => {
   try {
     const expense = await TreasuryExpense.findByIdAndDelete(req.params.id);
     if (!expense) return res.status(404).json({ success: false, message: 'لم يتم العثور على هذا المصروف.' });

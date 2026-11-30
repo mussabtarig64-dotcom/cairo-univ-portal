@@ -6,7 +6,7 @@ import {
   Wallet, TrendingUp, TrendingDown, Scale, Copy, Check, Upload,
   X, ChevronDown, Search, Eye, CheckCircle, XCircle, PlusCircle,
   Loader2, AlertTriangle, FileText, MessageCircle, ExternalLink,
-  RefreshCw, ShieldCheck, Clock, Ban, Banknote
+  RefreshCw, ShieldCheck, Clock, Ban, Banknote, Trash2
 } from 'lucide-react';
 
 // ─── Utility helpers ────────────────────────────────────────────────────────
@@ -154,6 +154,7 @@ function StatCard({ icon: Icon, label, value, accent, subtitle }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function TreasuryHub() {
   const { isAdmin, user } = useAuth();
+  const canManageTreasury = Boolean(isAdmin || user?.isTreasuryAdmin);
 
   // ── State ────────────────────────────────────────────────────────────────
   const [activeTab, setActiveTab] = useState('overview');   // overview | board | admin | expenses
@@ -193,6 +194,11 @@ export default function TreasuryHub() {
   // Reject reason modal
   const [rejectModal, setRejectModal] = useState(null); // { contribId, reason }
 
+  // Reset treasury modal (Main Admin only)
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [resetLoading, setResetLoading] = useState(false);
+
   // General feedback
   const [toastMsg, setToastMsg] = useState('');
   const toastTimer = useRef(null);
@@ -229,13 +235,13 @@ export default function TreasuryHub() {
   }, []);
 
   const fetchPendingContribs = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!canManageTreasury) return;
     setLoadingAdmin(true);
     try {
       const { data: d } = await api.get('/treasury/contributions', { params: { status: 'pending' } });
       if (d?.success) setPendingContribs(d.data);
     } catch { /* silent */ } finally { setLoadingAdmin(false); }
-  }, [isAdmin]);
+  }, [canManageTreasury]);
 
   const fetchMyContribs = useCallback(async () => {
     if (!user) return;
@@ -249,8 +255,8 @@ export default function TreasuryHub() {
     fetchSummary();
     fetchExpenses();
     if (user) fetchMyContribs();
-    if (isAdmin) fetchPendingContribs();
-  }, [fetchSummary, fetchExpenses, fetchMyContribs, fetchPendingContribs, isAdmin, user]);
+    if (canManageTreasury) fetchPendingContribs();
+  }, [fetchSummary, fetchExpenses, fetchMyContribs, fetchPendingContribs, canManageTreasury, user]);
 
   useEffect(() => { fetchWeekData(selectedWeek); }, [selectedWeek, fetchWeekData]);
 
@@ -279,7 +285,7 @@ export default function TreasuryHub() {
           fetchSummary(),
           fetchMyContribs(),
           fetchWeekData(selectedWeek),
-          isAdmin ? fetchPendingContribs() : Promise.resolve(),
+          canManageTreasury ? fetchPendingContribs() : Promise.resolve(),
         ]);
         showToast('تم إرسال الإيصال بنجاح وهو قيد المراجعة.');
       } else {
@@ -358,6 +364,55 @@ export default function TreasuryHub() {
     }
   }
 
+  // ── Admin / Treasury Admin: Delete Single Contribution ───────────────────────
+  async function handleDeleteContribution(id) {
+    if (!window.confirm('هل أنت متأكد من حذف هذا الإيصال نهائياً؟ سيتم إعادة احتساب الإجمالي تلقائياً.')) return;
+    try {
+      const { data: d } = await api.delete(`/treasury/contributions/${id}`);
+      if (d?.success) {
+        showToast(d.message || 'تم حذف الإيصال.');
+        await Promise.all([
+          fetchSummary(),
+          fetchWeekData(selectedWeek),
+          fetchMyContribs(),
+          fetchPendingContribs(),
+        ]);
+      } else {
+        showToast('⚠️ ' + (d?.message || 'حدث خطأ.'));
+      }
+    } catch (err) {
+      showToast('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال.'));
+    }
+  }
+
+  // ── Super Admin ONLY: Reset All Treasury Test Data ───────────────────────────
+  async function handleResetTreasury(e) {
+    e.preventDefault();
+    if (resetConfirmText.trim() !== 'تصفير') return;
+    setResetLoading(true);
+    try {
+      const { data: d } = await api.delete('/treasury/reset');
+      if (d?.success) {
+        setShowResetModal(false);
+        setResetConfirmText('');
+        showToast(d.message || 'تم تصفير بيانات الخزينة بالكامل.');
+        await Promise.all([
+          fetchSummary(),
+          fetchWeekData(selectedWeek),
+          fetchExpenses(),
+          fetchMyContribs(),
+          fetchPendingContribs(),
+        ]);
+      } else {
+        showToast('⚠️ ' + (d?.message || 'حدث خطأ.'));
+      }
+    } catch (err) {
+      showToast('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال.'));
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
   // ── Filtered board rows ──────────────────────────────────────────────────────
   const boardRows = (weekData?.board || []).filter((row) => {
     if (boardFilter !== 'all' && row.status !== boardFilter) return false;
@@ -375,7 +430,7 @@ export default function TreasuryHub() {
     { id: 'overview', label: 'الخزينة والأرقام' },
     { id: 'board',    label: 'سجل المساهمات' },
     { id: 'expenses', label: 'أوجه الصرف' },
-    ...(isAdmin ? [{ id: 'admin', label: `مراجعة الإيصالات${summary?.pendingCount ? ` (${summary.pendingCount})` : ''}` }] : []),
+    ...(canManageTreasury ? [{ id: 'admin', label: `مراجعة الإيصالات${summary?.pendingCount ? ` (${summary.pendingCount})` : ''}` }] : []),
   ];
 
   return (
@@ -589,6 +644,7 @@ export default function TreasuryHub() {
                   {(weekData?.availableWeeks || [getISOWeekKey()]).map((w) => (
                     <option key={w} value={w}>{w === getISOWeekKey() ? `${w} (الأسبوع الحالي)` : w}</option>
                   ))}
+                  <option value="all">كل الأسابيع (الإجمالي)</option>
                 </select>
               </div>
 
@@ -646,7 +702,7 @@ export default function TreasuryHub() {
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', direction: 'rtl' }}>
                   <thead>
                     <tr style={{ background: 'rgba(245,158,11,0.1)', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-                      {['#', 'الاسم', 'الحالة', 'المبلغ', 'طريقة الدفع', 'إجمالي المساهمات'].map((h) => (
+                      {['#', 'الاسم', 'حالة الأسبوع', 'المبلغ', 'طريقة الدفع', 'إجمالي المساهمات'].map((h) => (
                         <th key={h} style={{ padding: '12px 16px', textAlign: 'right', color: '#fbbf24', fontWeight: 'bold', fontSize: '12px' }}>{h}</th>
                       ))}
                     </tr>
@@ -704,7 +760,7 @@ export default function TreasuryHub() {
               <h2 style={{ fontSize: '17px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>
                 أوجه الصرف والمصروفات
               </h2>
-              {isAdmin && (
+              {canManageTreasury && (
                 <button
                   onClick={() => setShowExpenseModal(true)}
                   style={{
@@ -757,7 +813,7 @@ export default function TreasuryHub() {
                       <span style={{ fontSize: '20px', fontWeight: 'bold', color: '#f87171' }}>
                         − {formatCurrency(exp.amount)}
                       </span>
-                      {isAdmin && (
+                      {canManageTreasury && (
                         <button
                           onClick={() => handleDeleteExpense(exp._id)}
                           title="حذف هذا المصروف"
@@ -777,18 +833,33 @@ export default function TreasuryHub() {
         {/* ════════════════════════════════════════════════════════════════
             TAB: ADMIN REVIEW
             ════════════════════════════════════════════════════════════════ */}
-        {activeTab === 'admin' && isAdmin && (
+        {activeTab === 'admin' && canManageTreasury && (
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
               <h2 style={{ fontSize: '17px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>
                 طلبات مراجعة الإيصالات ({pendingContribs.length} قيد المراجعة)
               </h2>
-              <button
-                onClick={fetchPendingContribs}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', borderRadius: '10px', padding: '8px 14px', fontSize: '12px', cursor: 'pointer' }}
-              >
-                <RefreshCw size={13} /> تحديث
-              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  onClick={fetchPendingContribs}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', borderRadius: '10px', padding: '8px 14px', fontSize: '12px', cursor: 'pointer' }}
+                >
+                  <RefreshCw size={13} /> تحديث
+                </button>
+                {isAdmin && (
+                  <button
+                    onClick={() => { setResetConfirmText(''); setShowResetModal(true); }}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: '6px',
+                      background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.35)',
+                      color: '#f87171', borderRadius: '10px', padding: '8px 14px',
+                      fontSize: '12px', fontWeight: 'bold', cursor: 'pointer',
+                    }}
+                  >
+                    <Trash2 size={13} /> تصفير بيانات التجربة
+                  </button>
+                )}
+              </div>
             </div>
 
             {loadingAdmin ? (
@@ -871,6 +942,18 @@ export default function TreasuryHub() {
                               <Eye size={13} /> فتح الإيصال
                             </a>
                           )}
+                          <button
+                            onClick={() => handleDeleteContribution(c._id)}
+                            title="حذف هذا الإيصال"
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', gap: '5px',
+                              background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.3)',
+                              color: '#f87171', borderRadius: '10px', padding: '8px 12px',
+                              fontSize: '12px', fontWeight: 'bold', cursor: 'pointer',
+                            }}
+                          >
+                            <Trash2 size={14} /> حذف
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1083,6 +1166,54 @@ export default function TreasuryHub() {
                 تأكيد الرفض
               </button>
             </div>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {/* Reset Treasury Modal (Super Admin ONLY) */}
+      {showResetModal && (
+        <ModalOverlay onClose={() => setShowResetModal(false)}>
+          <div style={{ maxWidth: '420px', width: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
+              <h2 style={{ fontSize: '17px', fontWeight: 'bold', color: '#f87171', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={18} /> تصفير بيانات الخزينة
+              </h2>
+              <button onClick={() => setShowResetModal(false)} style={closeBtn}><X size={18} /></button>
+            </div>
+            <p style={{ fontSize: '13px', color: '#cbd5e1', lineHeight: '1.7', marginBottom: '14px' }}>
+              سيتم حذف <strong style={{ color: '#f87171' }}>جميع المساهمات والمصروفات</strong> من قاعدة البيانات بشكل نهائي. هذا الإجراء لا يمكن التراجع عنه.
+            </p>
+            <form onSubmit={handleResetTreasury}>
+              <label style={labelStyle}>اكتب كلمة <strong style={{ color: '#fbbf24' }}>تصفير</strong> للتأكيد:</label>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="تصفير"
+                style={{ ...inputStyle, marginBottom: '16px' }}
+              />
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowResetModal(false)}
+                  style={{ flex: 1, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', borderRadius: '10px', padding: '11px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={resetLoading || resetConfirmText.trim() !== 'تصفير'}
+                  style={{
+                    flex: 1, background: 'rgba(239,68,68,0.2)', border: '1px solid #ef4444',
+                    color: '#f87171', borderRadius: '10px', padding: '11px', fontSize: '14px',
+                    fontWeight: 'bold', cursor: (resetLoading || resetConfirmText.trim() !== 'تصفير') ? 'not-allowed' : 'pointer',
+                    opacity: (resetLoading || resetConfirmText.trim() !== 'تصفير') ? 0.5 : 1,
+                  }}
+                >
+                  {resetLoading ? 'جاري التصفير...' : 'تأكيد التصفير النهائي'}
+                </button>
+              </div>
+            </form>
           </div>
         </ModalOverlay>
       )}

@@ -22,7 +22,7 @@ const {
 const connectDB = require('../db');
 
 // 0. إسقاط صريح للحقول الخفيفة فقط وتجنب تحميل سلاسل Base64 الثقيلة لحماية الذاكرة ومنع أخطاء تجاوز حد الترتيب (Sort memory limit)
-const STUDENT_PROJECTION = '_id name fullName email phone whatsapp age studentId academicId department academicYear academicLevel level residence cairoAddress isApproved status verificationStatus role isAdmin receiptUrl idCardUrl academicProofUrl emergencyContact emergencyContactName emergencyContactPhone emergencyContactRelation notes createdAt updatedAt';
+const STUDENT_PROJECTION = '_id name fullName email phone whatsapp age studentId academicId department academicYear academicLevel level residence cairoAddress isApproved status verificationStatus role isAdmin isTreasuryAdmin receiptUrl idCardUrl academicProofUrl emergencyContact emergencyContactName emergencyContactPhone emergencyContactRelation notes createdAt updatedAt';
 
 // 0. ضمان الاتصال بقاعدة البيانات MongoDB Atlas قبل تنفيذ أي عملية
 const ensureDBConnection = async () => {
@@ -69,6 +69,7 @@ const serializeStudent = (student) => {
     verificationStatus: finalVerification,
     isApproved: Boolean(isApproved),
     isAdmin: Boolean(s.isAdmin === true || s.role === 'admin'),
+    isTreasuryAdmin: Boolean(s.isTreasuryAdmin === true),
     role: s.role || 'user',
     idCardUrl: (typeof s.idCardUrl === 'string' && !s.idCardUrl.startsWith('data:')) ? s.idCardUrl : ((typeof s.idDocument === 'string' && !s.idDocument.startsWith('data:')) ? s.idDocument : ''),
     idDocument: (typeof s.idDocument === 'string' && !s.idDocument.startsWith('data:')) ? s.idDocument : ((typeof s.idCardUrl === 'string' && !s.idCardUrl.startsWith('data:')) ? s.idCardUrl : ''),
@@ -694,6 +695,47 @@ router.patch('/students/:id/role', async (req, res) => {
     });
   }
 });
+
+// 4.1 تفويض أو سحب صلاحية الأمانة المالية (صندوق سند) لطالب معتمد
+const handleToggleTreasuryRole = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const existing = await User.findById(id).select('-password');
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'لم يتم العثور على المستخدم' });
+    }
+
+    const nextValue =
+      typeof req.body?.isTreasuryAdmin === 'boolean'
+        ? req.body.isTreasuryAdmin
+        : !existing.isTreasuryAdmin;
+
+    const updated = await User.findByIdAndUpdate(
+      id,
+      { isTreasuryAdmin: nextValue },
+      { new: true }
+    ).select('-password');
+
+    return res.json({
+      success: true,
+      isTreasuryAdmin: Boolean(updated.isTreasuryAdmin),
+      user: serializeStudent(updated),
+      message: updated.isTreasuryAdmin
+        ? `تم منح ${updated.fullName || updated.name} صلاحية الأمانة المالية (صندوق سند) بنجاح`
+        : `تم سحب صلاحية الأمانة المالية من ${updated.fullName || updated.name}`,
+    });
+  } catch (error) {
+    console.error('Toggle Treasury Role Error:', error.message);
+    return res.status(500).json({
+      success: false,
+      message: 'خطأ في تحديث صلاحية الأمانة المالية',
+      error: error.message,
+    });
+  }
+};
+
+router.patch('/users/:id/treasury-role', handleToggleTreasuryRole);
+router.patch('/students/:id/treasury-role', handleToggleTreasuryRole);
 
 // 5. حذف سجل طالب نهائياً من قاعدة البيانات
 router.delete('/students/:id', async (req, res) => {

@@ -35,7 +35,8 @@ import {
   Send,
   Radio,
   Moon,
-  Flame
+  Flame,
+  Wallet
 } from 'lucide-react';
 
 import { io } from 'socket.io-client';
@@ -676,6 +677,36 @@ export default function AdminDashboard() {
     } catch (e) {
       console.error('Role update error:', e);
       alert('فشل تحديث رتبة المستخدم في قاعدة البيانات: ' + (e.response?.data?.message || e.message));
+    }
+  };
+
+  // 3.1 تفويض أو سحب صلاحية الأمانة المالية (صندوق سند)
+  const handleToggleTreasuryRole = async (targetUser) => {
+    const userId = targetUser._id || targetUser.id;
+    const currentlyTreasury = Boolean(targetUser.isTreasuryAdmin);
+    const confirmMsg = currentlyTreasury
+      ? `هل تريد سحب صلاحية الأمانة المالية من: ${targetUser.fullName || targetUser.name}؟`
+      : `هل تريد منح ${targetUser.fullName || targetUser.name} صلاحية الأمانة المالية (مراجعة إيصالات ومصروفات صندوق سند)؟`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    try {
+      const res = await axios.patch(
+        `${API_BASE}/admin/users/${userId}/treasury-role`,
+        { isTreasuryAdmin: !currentlyTreasury },
+        { headers: getAuthHeaders() }
+      );
+      if (res.status === 200 || res.data?.success) {
+        const nextVal = Boolean(res.data?.isTreasuryAdmin ?? !currentlyTreasury);
+        setApprovedUsers((prev) =>
+          prev.map((u) => ((u._id || u.id) === userId ? { ...u, isTreasuryAdmin: nextVal } : u))
+        );
+      } else {
+        throw new Error(res.data?.message || 'تعذر تحديث صلاحية الأمانة المالية');
+      }
+    } catch (e) {
+      console.error('Treasury role update error:', e);
+      alert('فشل تحديث صلاحية الأمانة المالية: ' + (e.response?.data?.message || e.message));
     }
   };
 
@@ -2149,6 +2180,23 @@ export default function AdminDashboard() {
                             طالب معتمد
                           </span>
                         )}
+                        {student.isTreasuryAdmin && (
+                          <span style={{
+                            background: 'rgba(16, 185, 129, 0.18)',
+                            color: '#34d399',
+                            border: '1px solid #10b981',
+                            fontSize: '11px',
+                            padding: '2px 8px',
+                            borderRadius: '20px',
+                            fontWeight: 'bold',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}>
+                            <Wallet size={12} />
+                            <span>الأمانة المالية</span>
+                          </span>
+                        )}
                       </div>
 
                       <div style={{ color: activeTheme.textMuted, fontSize: '12px', display: 'flex', gap: '14px', flexWrap: 'wrap', marginTop: '6px' }}>
@@ -2162,6 +2210,29 @@ export default function AdminDashboard() {
 
                     {/* أزرار الإدارة وتعيين الأدمن */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      {/* زر تفويض / سحب صلاحية الأمانة المالية */}
+                      <button
+                        onClick={() => handleToggleTreasuryRole(student)}
+                        title={student.isTreasuryAdmin ? 'سحب صلاحية الأمانة المالية' : 'منح صلاحية الأمانة المالية'}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          background: student.isTreasuryAdmin ? 'rgba(16, 185, 129, 0.18)' : 'rgba(56, 189, 248, 0.12)',
+                          border: `1px solid ${student.isTreasuryAdmin ? '#10b981' : 'rgba(56, 189, 248, 0.4)'}`,
+                          color: student.isTreasuryAdmin ? '#34d399' : '#38bdf8',
+                          padding: '8px 12px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: 'bold',
+                          cursor: 'pointer',
+                          transition: 'all 0.2s',
+                        }}
+                      >
+                        <Wallet size={14} />
+                        <span>{student.isTreasuryAdmin ? 'صلاحية الأمانة المالية ✓ (إلغاء)' : 'صلاحية الأمانة المالية'}</span>
+                      </button>
+
                       {/* زر ترقية / عزل الأدمن التفاعلي */}
                       <button
                         onClick={() => handleToggleAdminRole(student)}

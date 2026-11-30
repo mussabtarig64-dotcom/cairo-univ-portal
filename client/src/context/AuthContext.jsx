@@ -132,12 +132,18 @@ export function AuthProvider({ children }) {
             res.data.verificationStatus === 'approved' ||
             res.data.status === 'approved';
 
-          if (isApproved && (user.verificationStatus !== 'verified' || user.status !== 'approved')) {
+          if (
+            isApproved &&
+            (user.verificationStatus !== 'verified' ||
+              user.status !== 'approved' ||
+              Boolean(user.isTreasuryAdmin) !== Boolean(res.data.isTreasuryAdmin))
+          ) {
             const updatedUser = {
               ...user,
               verificationStatus: 'verified',
               status: 'approved',
               role: res.data.role || user.role || 'user',
+              isTreasuryAdmin: Boolean(res.data.isTreasuryAdmin),
             };
             setUser(updatedUser);
 
