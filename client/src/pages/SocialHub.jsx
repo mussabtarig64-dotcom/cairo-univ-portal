@@ -165,9 +165,9 @@ export default function SocialHub() {
   const [activeTab, setActiveTab] = useState('initiatives');
 
   // Initiatives (Solidarity Fund) State
-  const [initiatives, setInitiatives] = useState(DEFAULT_CAMPAIGNS);
-  const [volunteerTeams, setVolunteerTeams] = useState(DEFAULT_VOLUNTEERS);
-  const [studentFamilies, setStudentFamilies] = useState(DEFAULT_FAMILIES);
+  const [initiatives, setInitiatives] = useState([]);
+  const [volunteerTeams, setVolunteerTeams] = useState([]);
+  const [studentFamilies, setStudentFamilies] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Live countdown clock ticker (updates every second)
@@ -242,11 +242,8 @@ export default function SocialHub() {
       const res = await fetch(url);
       if (res.ok) {
         const json = await res.json();
-        if (json.success && Array.isArray(json.data) && json.data.length > 0) {
+        if (json.success && Array.isArray(json.data)) {
           setInitiatives(json.data);
-        } else if (json.success && Array.isArray(json.data) && json.data.length === 0) {
-          // If database is empty, keep default seed campaigns
-          setInitiatives(DEFAULT_CAMPAIGNS);
         }
       }
     } catch (err) {
@@ -258,11 +255,11 @@ export default function SocialHub() {
   const loadCmsContent = async () => {
     try {
       const dynamicItems = await fetchHubContent('social');
-      if (Array.isArray(dynamicItems) && dynamicItems.length > 0) {
+      if (Array.isArray(dynamicItems)) {
         const volunteers = dynamicItems.filter((i) => i.section === 'volunteer');
         const families = dynamicItems.filter((i) => i.section === 'families');
-        if (volunteers.length > 0) setVolunteerTeams(volunteers);
-        if (families.length > 0) setStudentFamilies(families);
+        setVolunteerTeams(volunteers);
+        setStudentFamilies(families);
       }
     } catch (err) {
       console.warn('CMS content load error:', err.message);
@@ -415,20 +412,7 @@ export default function SocialHub() {
       setTimeout(() => setNotification(''), 4000);
     } catch (err) {
       console.error('Save campaign error:', err);
-      // If server failed (e.g. offline during dev), update local state optimistically
-      const optimisticItem = {
-        _id: editingCampaign?._id || `local-${Date.now()}`,
-        ...payload,
-        createdAt: new Date().toISOString(),
-      };
-      if (editingCampaign) {
-        setInitiatives((prev) => prev.map((item) => (item._id === editingCampaign._id ? optimisticItem : item)));
-      } else {
-        setInitiatives((prev) => [optimisticItem, ...prev]);
-      }
-      setIsCampaignModalOpen(false);
-      setNotification('تم حفظ الحملة محلياً بنجاح!');
-      setTimeout(() => setNotification(''), 4000);
+      alert(err.message || 'تعذّر حفظ بيانات المبادرة في قاعدة البيانات.');
     }
   };
 
@@ -439,20 +423,40 @@ export default function SocialHub() {
     }
 
     try {
-      if (!campaignId.startsWith('init-seed-')) {
-        await fetch(`${API_BASE}/initiatives/${campaignId}`, {
-          method: 'DELETE',
-          headers: getAdminHeaders(),
-        });
+      const res = await fetch(`${API_BASE}/initiatives/${campaignId}`, {
+        method: 'DELETE',
+        headers: getAdminHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'فشل حذف المبادرة من قاعدة البيانات.');
       }
       setInitiatives((prev) => prev.filter((item) => item._id !== campaignId));
-      setNotification('تم حذف المبادرة بنجاح.');
+      setNotification('تم حذف المبادرة نهائياً من قاعدة البيانات.');
       setTimeout(() => setNotification(''), 4000);
     } catch (err) {
       console.error('Delete initiative error:', err);
-      setInitiatives((prev) => prev.filter((item) => item._id !== campaignId));
-      setNotification('تم حذف المبادرة.');
+      alert(err.message || 'تعذّر حذف المبادرة من الخادم.');
+    }
+  };
+
+  // Delete Volunteer Team or Student Family (CMS)
+  const handleDeleteCmsItem = async (itemId, section) => {
+    if (!window.confirm('هل أنت متأكد من حذف هذا العنصر نهائياً من قاعدة البيانات؟')) {
+      return;
+    }
+    try {
+      await deleteHubContent(itemId, 'social');
+      if (section === 'volunteer') {
+        setVolunteerTeams((prev) => prev.filter((i) => i._id !== itemId));
+      } else {
+        setStudentFamilies((prev) => prev.filter((i) => i._id !== itemId));
+      }
+      setNotification('تم الحذف بنجاح.');
       setTimeout(() => setNotification(''), 4000);
+    } catch (err) {
+      console.error('Delete CMS item error:', err);
+      alert(err.message || 'تعذّر الحذف من قاعدة البيانات.');
     }
   };
 
@@ -469,20 +473,19 @@ export default function SocialHub() {
 
     setIsQuickSubmitting(true);
     try {
-      if (!quickUpdateItem._id.startsWith('init-seed-')) {
-        const res = await fetch(`${API_BASE}/initiatives/${quickUpdateItem._id}`, {
-          method: 'PUT',
-          headers: getAdminHeaders(),
-          body: JSON.stringify({ collectedAmount: val }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          throw new Error(data.message || 'فشل التحديث');
-        }
+      const res = await fetch(`${API_BASE}/initiatives/${quickUpdateItem._id}`, {
+        method: 'PUT',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ collectedAmount: val }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.message || 'فشل التحديث في قاعدة البيانات');
       }
 
+      const updated = data.data || { ...quickUpdateItem, collectedAmount: val };
       setInitiatives((prev) =>
-        prev.map((item) => (item._id === quickUpdateItem._id ? { ...item, collectedAmount: val } : item))
+        prev.map((item) => (item._id === quickUpdateItem._id ? updated : item))
       );
       setNotification(`تم تحديث المبلغ المجموع إلى ${val.toLocaleString()} ${quickUpdateItem.currency || 'ج.م'} بنجاح!`);
       setQuickUpdateItem(null);
@@ -490,11 +493,7 @@ export default function SocialHub() {
       setTimeout(() => setNotification(''), 4000);
     } catch (err) {
       console.error('Quick update error:', err);
-      // Fallback update
-      setInitiatives((prev) =>
-        prev.map((item) => (item._id === quickUpdateItem._id ? { ...item, collectedAmount: val } : item))
-      );
-      setQuickUpdateItem(null);
+      alert(err.message || 'تعذّر تحديث المبلغ في قاعدة البيانات.');
     } finally {
       setIsQuickSubmitting(false);
     }
@@ -1279,9 +1278,17 @@ export default function SocialHub() {
                           setEditingCmsItem(team);
                           setIsCmsModalOpen(true);
                         }}
+                        title="تعديل"
                         style={{ background: 'rgba(59, 130, 246, 0.15)', border: '1px solid #3b82f6', color: '#60a5fa', padding: '6px 10px', borderRadius: '8px', cursor: 'pointer' }}
                       >
                         <Edit size={14} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCmsItem(team._id, 'volunteer')}
+                        title="حذف نهائي"
+                        style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', color: '#f87171', padding: '6px 10px', borderRadius: '8px', cursor: 'pointer' }}
+                      >
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   )}
@@ -1377,9 +1384,17 @@ export default function SocialHub() {
                           setEditingCmsItem(fam);
                           setIsCmsModalOpen(true);
                         }}
+                        title="تعديل"
                         style={{ background: 'rgba(59, 130, 246, 0.15)', border: '1px solid #3b82f6', color: '#60a5fa', padding: '6px 10px', borderRadius: '8px', cursor: 'pointer' }}
                       >
                         <Edit size={14} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteCmsItem(fam._id, 'families')}
+                        title="حذف نهائي"
+                        style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', color: '#f87171', padding: '6px 10px', borderRadius: '8px', cursor: 'pointer' }}
+                      >
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   )}

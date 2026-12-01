@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const multer = require('multer');
 const TreasuryContribution = require('../models/TreasuryContribution');
 const TreasuryExpense = require('../models/TreasuryExpense');
+const TreasurySettings = require('../models/TreasurySettings');
 const User = require('../models/User');
 const {
   isCloudinaryConfigured,
@@ -245,6 +246,78 @@ function getISOWeekKey(date = new Date()) {
   const weekNo = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
   return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  0. GET /api/treasury/settings  &  PUT /api/treasury/settings
+// ══════════════════════════════════════════════════════════════════════════════
+router.get('/settings', async (req, res) => {
+  try {
+    let settings = await TreasurySettings.findOne({ key: 'default' }).lean();
+    if (!settings) {
+      const created = await TreasurySettings.create({ key: 'default' });
+      settings = created.toObject();
+    }
+    return res.json({ success: true, data: settings });
+  } catch (err) {
+    console.error('[Treasury] get settings error:', err.message);
+    return res.status(500).json({ success: false, message: 'فشل جلب إعدادات الحسابات.', error: err.message });
+  }
+});
+
+router.put('/settings', requireTreasuryAdmin, async (req, res) => {
+  try {
+    const { vodafoneCash, instapay, bankak, whatsapp, weeklyAmount } = req.body || {};
+
+    const updateFields = {};
+    if (vodafoneCash) {
+      updateFields.vodafoneCash = {
+        number: String(vodafoneCash.number || '').trim(),
+        holderName: String(vodafoneCash.holderName || '').trim(),
+      };
+    }
+    if (instapay) {
+      updateFields.instapay = {
+        number: String(instapay.number || '').trim(),
+        holderName: String(instapay.holderName || '').trim(),
+      };
+    }
+    if (bankak) {
+      updateFields.bankak = {
+        number: String(bankak.number || '').trim(),
+        holderName: String(bankak.holderName || '').trim(),
+      };
+    }
+    if (whatsapp) {
+      updateFields.whatsapp = {
+        number: String(whatsapp.number || '').trim(),
+        holderName: String(whatsapp.holderName || 'واتساب إرسال الإشعار').trim(),
+      };
+    }
+    if (weeklyAmount !== undefined && Number(weeklyAmount) > 0) {
+      updateFields.weeklyAmount = Number(weeklyAmount);
+    }
+
+    const rawUpdaterId = req.user?._id || req.user?.id || null;
+    if (isValidObjectId(rawUpdaterId)) {
+      updateFields.updatedBy = rawUpdaterId;
+    }
+
+    const updated = await TreasurySettings.findOneAndUpdate(
+      { key: 'default' },
+      { $set: updateFields, $setOnInsert: { key: 'default' } },
+      { new: true, upsert: true }
+    ).lean();
+
+    return res.json({
+      success: true,
+      message: 'تم حفظ وتحديث أرقام الحسابات بنجاح.',
+      data: updated,
+    });
+  } catch (err) {
+    console.error('[Treasury] update settings error:', err.message);
+    return res.status(500).json({ success: false, message: 'فشل تحديث أرقام الحسابات.', error: err.message });
+  }
+});
 
 // ══════════════════════════════════════════════════════════════════════════════
 //  1. GET /api/treasury/summary  — Real-time financial totals

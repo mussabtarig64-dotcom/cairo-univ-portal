@@ -6,7 +6,7 @@ import {
   Wallet, TrendingUp, TrendingDown, Scale, Copy, Check, Upload,
   X, ChevronDown, Search, Eye, CheckCircle, XCircle, PlusCircle,
   Loader2, AlertTriangle, FileText, MessageCircle, ExternalLink,
-  RefreshCw, ShieldCheck, Clock, Ban, Banknote, Trash2
+  RefreshCw, ShieldCheck, Clock, Ban, Banknote, Trash2, Edit3
 } from 'lucide-react';
 
 // ─── Utility helpers ────────────────────────────────────────────────────────
@@ -152,6 +152,21 @@ function StatCard({ icon: Icon, label, value, accent, subtitle }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 //  MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
+const DEFAULT_TREASURY_SETTINGS = {
+  vodafoneCash: { number: '01091152952', holderName: 'باسم ثابت' },
+  instapay: { number: '01141110684', holderName: 'باسم زكريا' },
+  bankak: { number: '3686347', holderName: 'باسم زكريا آدم' },
+  whatsapp: { number: '01141110684', holderName: 'واتساب إرسال الإشعار' },
+  weeklyAmount: 20,
+};
+
+function formatWaLink(num) {
+  const digits = String(num || '').replace(/\D/g, '');
+  if (!digits) return 'https://wa.me/201141110684';
+  if (digits.startsWith('01') && digits.length === 11) return `https://wa.me/20${digits.slice(1)}`;
+  return `https://wa.me/${digits}`;
+}
+
 export default function TreasuryHub() {
   const { isAdmin, user } = useAuth();
   const canManageTreasury = Boolean(isAdmin || user?.isTreasuryAdmin);
@@ -198,6 +213,12 @@ export default function TreasuryHub() {
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
+
+  // Editable payment account settings
+  const [settings, setSettings] = useState(DEFAULT_TREASURY_SETTINGS);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsForm, setSettingsForm] = useState(DEFAULT_TREASURY_SETTINGS);
+  const [settingsLoading, setSettingsLoading] = useState(false);
 
   // General feedback
   const [toastMsg, setToastMsg] = useState('');
@@ -251,12 +272,26 @@ export default function TreasuryHub() {
     } catch { /* silent */ }
   }, [user]);
 
+  const fetchSettings = useCallback(async () => {
+    try {
+      const { data: d } = await api.get('/treasury/settings');
+      if (d?.success && d.data) {
+        setSettings(d.data);
+        setSettingsForm(d.data);
+        if (d.data.weeklyAmount) {
+          setSubmitForm((prev) => ({ ...prev, amount: String(d.data.weeklyAmount) }));
+        }
+      }
+    } catch { /* fallback to DEFAULT_TREASURY_SETTINGS */ }
+  }, []);
+
   useEffect(() => {
+    fetchSettings();
     fetchSummary();
     fetchExpenses();
     if (user) fetchMyContribs();
     if (canManageTreasury) fetchPendingContribs();
-  }, [fetchSummary, fetchExpenses, fetchMyContribs, fetchPendingContribs, canManageTreasury, user]);
+  }, [fetchSettings, fetchSummary, fetchExpenses, fetchMyContribs, fetchPendingContribs, canManageTreasury, user]);
 
   useEffect(() => { fetchWeekData(selectedWeek); }, [selectedWeek, fetchWeekData]);
 
@@ -413,6 +448,33 @@ export default function TreasuryHub() {
     }
   }
 
+  // ── Admin / Treasury Admin: Save Payment Accounts Settings ───────────────────
+  async function handleSaveSettings(e) {
+    e.preventDefault();
+    setSettingsLoading(true);
+    try {
+      const { data: d } = await api.put('/treasury/settings', {
+        vodafoneCash: settingsForm.vodafoneCash,
+        instapay: settingsForm.instapay,
+        bankak: settingsForm.bankak,
+        whatsapp: settingsForm.whatsapp,
+        weeklyAmount: Number(settingsForm.weeklyAmount) || 20,
+      });
+      if (d?.success && d.data) {
+        setSettings(d.data);
+        setSettingsForm(d.data);
+        setShowSettingsModal(false);
+        showToast(d.message || 'تم تحديث أرقام الحسابات بنجاح.');
+      } else {
+        showToast('⚠️ ' + (d?.message || 'حدث خطأ أثناء الحفظ.'));
+      }
+    } catch (err) {
+      showToast('⚠️ ' + (err?.response?.data?.message || 'تعذّر الاتصال بالخادم.'));
+    } finally {
+      setSettingsLoading(false);
+    }
+  }
+
   // ── Filtered board rows ──────────────────────────────────────────────────────
   const boardRows = (weekData?.board || []).filter((row) => {
     if (boardFilter !== 'all' && row.status !== boardFilter) return false;
@@ -464,7 +526,7 @@ export default function TreasuryHub() {
           الأمانة المالية — صندوق سند للتكافل
         </h1>
         <p style={{ fontSize: '14px', color: '#94a3b8', margin: 0 }}>
-          سند | بداية لأثر يمتد — كل فرد يساهم بـ 20 جنيهاً فقط أسبوعياً
+          سند | بداية لأثر يمتد — كل فرد يساهم بـ {settings?.weeklyAmount || 20} جنيهاً فقط أسبوعياً
         </p>
       </div>
 
@@ -533,14 +595,29 @@ export default function TreasuryHub() {
               borderRadius: '18px', padding: '24px', marginBottom: '28px',
               boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
             }}>
-              <h2 style={{ fontSize: '17px', fontWeight: 'bold', color: '#fbbf24', marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Banknote size={20} /> أرقام التحويل الرسمية (انقر نسخ)
-              </h2>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '18px' }}>
+                <h2 style={{ fontSize: '17px', fontWeight: 'bold', color: '#fbbf24', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Banknote size={20} /> أرقام التحويل الرسمية (انقر نسخ)
+                </h2>
+                {canManageTreasury && (
+                  <button
+                    onClick={() => { setSettingsForm(settings); setShowSettingsModal(true); }}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: '6px',
+                      background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)',
+                      color: '#fbbf24', borderRadius: '10px', padding: '7px 13px',
+                      fontSize: '12px', fontWeight: 'bold', cursor: 'pointer',
+                    }}
+                  >
+                    <Edit3 size={13} /> تعديل أرقام الحسابات
+                  </button>
+                )}
+              </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '14px' }}>
                 {[
-                  { method: 'فودافون كاش', name: 'باسم ثابت', number: '01091152952', color: '#ef4444' },
-                  { method: 'إنستا باي', name: 'باسم زكريا', number: '01141110684', color: '#10b981' },
-                  { method: 'بنكك', name: 'باسم زكريا آدم', number: '3686347', color: '#3b82f6' },
+                  { method: 'فودافون كاش', name: settings?.vodafoneCash?.holderName || 'باسم ثابت', number: settings?.vodafoneCash?.number || '01091152952', color: '#ef4444' },
+                  { method: 'إنستا باي', name: settings?.instapay?.holderName || 'باسم زكريا', number: settings?.instapay?.number || '01141110684', color: '#10b981' },
+                  { method: 'بنكك', name: settings?.bankak?.holderName || 'باسم زكريا آدم', number: settings?.bankak?.number || '3686347', color: '#3b82f6' },
                 ].map((item) => (
                   <div key={item.method} style={{
                     background: 'rgba(255,255,255,0.03)', border: `1px solid ${item.color}33`,
@@ -550,7 +627,7 @@ export default function TreasuryHub() {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: item.color, flexShrink: 0 }} />
                       <span style={{ fontWeight: 'bold', color: '#ffffff', fontSize: '14px' }}>{item.method}</span>
-                      <span style={{ fontSize: '12px', color: '#64748b' }}>({item.name})</span>
+                      {item.name && <span style={{ fontSize: '12px', color: '#64748b' }}>({item.name})</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                       <span style={{ fontSize: '18px', fontWeight: 'bold', color: item.color, letterSpacing: '1px' }}>
@@ -569,18 +646,20 @@ export default function TreasuryHub() {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <MessageCircle size={14} color="#10b981" />
-                    <span style={{ fontWeight: 'bold', color: '#ffffff', fontSize: '14px' }}>واتساب إرسال الإشعار</span>
+                    <span style={{ fontWeight: 'bold', color: '#ffffff', fontSize: '14px' }}>
+                      {settings?.whatsapp?.holderName || 'واتساب إرسال الإشعار'}
+                    </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                     <a
-                      href="https://wa.me/201141110684"
+                      href={formatWaLink(settings?.whatsapp?.number || '01141110684')}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{ fontSize: '15px', fontWeight: 'bold', color: '#34d399', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '5px' }}
                     >
-                      01141110684 <ExternalLink size={12} />
+                      {settings?.whatsapp?.number || '01141110684'} <ExternalLink size={12} />
                     </a>
-                    <CopyButton value="01141110684" />
+                    <CopyButton value={settings?.whatsapp?.number || '01141110684'} />
                   </div>
                 </div>
               </div>
@@ -1211,6 +1290,91 @@ export default function TreasuryHub() {
                   }}
                 >
                   {resetLoading ? 'جاري التصفير...' : 'تأكيد التصفير النهائي'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalOverlay>
+      )}
+
+      {/* Edit Payment Accounts Modal (Admin / Treasury Admin) */}
+      {showSettingsModal && (
+        <ModalOverlay onClose={() => setShowSettingsModal(false)}>
+          <div style={{ maxWidth: '480px', width: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '18px' }}>
+              <h2 style={{ fontSize: '18px', fontWeight: 'bold', color: '#fbbf24', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Edit3 size={18} /> تعديل أرقام الحسابات الرسمية
+              </h2>
+              <button onClick={() => setShowSettingsModal(false)} style={closeBtn}><X size={18} /></button>
+            </div>
+            <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {[
+                { key: 'vodafoneCash', label: 'فودافون كاش', color: '#ef4444' },
+                { key: 'instapay', label: 'إنستا باي', color: '#10b981' },
+                { key: 'bankak', label: 'بنكك', color: '#3b82f6' },
+                { key: 'whatsapp', label: 'واتساب إرسال الإشعار', color: '#34d399' },
+              ].map((acc) => (
+                <div key={acc.key} style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '12px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 'bold', color: acc.color, marginBottom: '8px' }}>{acc.label}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div>
+                      <label style={{ ...labelStyle, fontSize: '11px' }}>الرقم / الحساب</label>
+                      <input
+                        type="text"
+                        value={settingsForm[acc.key]?.number || ''}
+                        onChange={(e) => setSettingsForm({
+                          ...settingsForm,
+                          [acc.key]: { ...(settingsForm[acc.key] || {}), number: e.target.value },
+                        })}
+                        style={inputStyle}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ ...labelStyle, fontSize: '11px' }}>اسم صاحب الحساب / العنوان</label>
+                      <input
+                        type="text"
+                        value={settingsForm[acc.key]?.holderName || ''}
+                        onChange={(e) => setSettingsForm({
+                          ...settingsForm,
+                          [acc.key]: { ...(settingsForm[acc.key] || {}), holderName: e.target.value },
+                        })}
+                        style={inputStyle}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+              <div>
+                <label style={labelStyle}>قيمة المساهمة الأسبوعية الافتراضية (ج.م)</label>
+                <input
+                  type="number"
+                  min="1"
+                  value={settingsForm.weeklyAmount || 20}
+                  onChange={(e) => setSettingsForm({ ...settingsForm, weeklyAmount: e.target.value })}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  style={{ flex: 1, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', borderRadius: '10px', padding: '11px', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={settingsLoading}
+                  style={{
+                    flex: 1, background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                    color: '#0b1622', border: 'none', borderRadius: '10px', padding: '11px',
+                    fontSize: '14px', fontWeight: 'bold', cursor: settingsLoading ? 'not-allowed' : 'pointer',
+                    opacity: settingsLoading ? 0.7 : 1,
+                  }}
+                >
+                  {settingsLoading ? 'جاري الحفظ...' : 'حفظ التغييرات'}
                 </button>
               </div>
             </form>

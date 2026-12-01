@@ -91,7 +91,7 @@ export default function AdminDashboard() {
       return [];
     }
   });
-  const [registrationSubFilter, setRegistrationSubFilter] = useState('all'); // 'all' | 'pending' | 'approved'
+  const [registrationSubFilter, setRegistrationSubFilter] = useState('pending'); // 'all' | 'pending' | 'approved'
   const [announcements, setAnnouncements] = useState([]);
   const [kbItems, setKbItems] = useState([]);
   const [notificationsList, setNotificationsList] = useState([]);
@@ -1141,7 +1141,7 @@ export default function AdminDashboard() {
         <div style={kpiCardStyle(activeTheme)}>
           <div style={{ color: activeTheme.textMuted, fontSize: '12px', fontWeight: 'bold' }}>أعضاء الإدارة (الأدمنز)</div>
           <div style={{ color: '#60a5fa', fontSize: '26px', fontWeight: '900', marginTop: '6px' }}>
-            {approvedUsers.filter((u) => u.role === 'admin').length + 1}
+            {approvedUsers.filter((u) => u.role === 'admin').length}
           </div>
           <div style={{ fontSize: '11px', color: activeTheme.textMuted, marginTop: '4px' }}>بصلاحيات الإشراف والترقية</div>
         </div>
