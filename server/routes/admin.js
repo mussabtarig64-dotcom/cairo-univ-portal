@@ -310,7 +310,14 @@ router.get('/stats', async (req, res) => {
       role: { $ne: 'admin' },
       $or: [{ verificationStatus: 'rejected' }, { status: 'rejected' }],
     });
-    const adminCount = await User.countDocuments({ $or: [{ role: 'admin' }, { isAdmin: true }] });
+    const adminCount = await User.countDocuments({
+      role: 'admin',
+      $or: [
+        { verificationStatus: { $in: ['verified', 'approved'] } },
+        { status: 'approved' },
+        { isApproved: true },
+      ],
+    });
 
     console.log(`📊 [Admin API] GET /stats -> Total: ${totalStudents}, Pending: ${pendingStudents}, Verified: ${verifiedStudents}, Rejected: ${rejectedStudents}, Admins: ${adminCount}`);
 

@@ -92,6 +92,7 @@ export default function AdminDashboard() {
     }
   });
   const [registrationSubFilter, setRegistrationSubFilter] = useState('pending'); // 'all' | 'pending' | 'approved'
+  const [approvedRoleFilter, setApprovedRoleFilter] = useState('all'); // 'all' | 'admins'
   const [announcements, setAnnouncements] = useState([]);
   const [kbItems, setKbItems] = useState([]);
   const [notificationsList, setNotificationsList] = useState([]);
@@ -939,15 +940,17 @@ export default function AdminDashboard() {
   const pendingStartIdx = (safePendingPage - 1) * pendingPerPage;
   const paginatedPending = filteredPending.slice(pendingStartIdx, pendingStartIdx + pendingPerPage);
 
-  const filteredApproved = approvedUsers.filter(
-    (u) =>
+  const filteredApproved = approvedUsers.filter((u) => {
+    if (approvedRoleFilter === 'admins' && u.role !== 'admin') return false;
+    return (
       (u.fullName || u.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (u.email || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (u.studentId || u.academicId || '').includes(searchTerm) ||
       (u.phone || u.whatsapp || '').includes(searchTerm) ||
       (u.cairoAddress || u.residence || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       (u.department || '').toLowerCase().includes(searchTerm.toLowerCase())
-  );
+    );
+  });
 
   const filteredRejected = rejectedUsers.filter(
     (u) =>
@@ -1138,12 +1141,19 @@ export default function AdminDashboard() {
           <div style={{ fontSize: '11px', color: activeTheme.textMuted, marginTop: '4px' }}>محظورة من الدخول</div>
         </div>
 
-        <div style={kpiCardStyle(activeTheme)}>
+        <div
+          onClick={() => {
+            setActiveTab('approved');
+            setApprovedRoleFilter('admins');
+          }}
+          title="انقر لعرض قائمة الأدمنز فقط"
+          style={{ ...kpiCardStyle(activeTheme), cursor: 'pointer' }}
+        >
           <div style={{ color: activeTheme.textMuted, fontSize: '12px', fontWeight: 'bold' }}>أعضاء الإدارة (الأدمنز)</div>
           <div style={{ color: '#60a5fa', fontSize: '26px', fontWeight: '900', marginTop: '6px' }}>
             {approvedUsers.filter((u) => u.role === 'admin').length}
           </div>
-          <div style={{ fontSize: '11px', color: activeTheme.textMuted, marginTop: '4px' }}>بصلاحيات الإشراف والترقية</div>
+          <div style={{ fontSize: '11px', color: activeTheme.textMuted, marginTop: '4px' }}>انقر لعرض قائمة الأدمنز</div>
         </div>
       </div>
 
@@ -2132,6 +2142,57 @@ export default function AdminDashboard() {
       {/* 2. تبويب الطلاب المقبولين وإدارة الأدمن التفاعلية (WhatsApp Group Admin Logic) */}
       {activeTab === 'approved' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* فلتر عرض الكل أو الأدمنز فقط */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px',
+              background: activeTheme.bgCard,
+              border: `1px solid ${activeTheme.border}`,
+              padding: '12px 18px',
+              borderRadius: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                onClick={() => setApprovedRoleFilter('all')}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  border: `1px solid ${approvedRoleFilter === 'all' ? activeTheme.accent : activeTheme.border}`,
+                  background: approvedRoleFilter === 'all' ? activeTheme.primary : 'rgba(0,0,0,0.2)',
+                  color: approvedRoleFilter === 'all' && !activeTheme.isDark ? '#0b1622' : '#ffffff',
+                }}
+              >
+                جميع الأعضاء المعتمدين ({approvedUsers.length})
+              </button>
+              <button
+                onClick={() => setApprovedRoleFilter('admins')}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                  border: `1px solid ${approvedRoleFilter === 'admins' ? '#60a5fa' : activeTheme.border}`,
+                  background: approvedRoleFilter === 'admins' ? 'rgba(59, 130, 246, 0.25)' : 'rgba(0,0,0,0.2)',
+                  color: approvedRoleFilter === 'admins' ? '#93c5fd' : activeTheme.textMuted,
+                }}
+              >
+                الأدمنز فقط ({approvedUsers.filter((u) => u.role === 'admin').length})
+              </button>
+            </div>
+            <div style={{ fontSize: '12px', color: activeTheme.textMuted }}>
+              النتائج المعروضة: <strong>{filteredApproved.length}</strong>
+            </div>
+          </div>
+
           {filteredApproved.length === 0 ? (
             <div style={emptyCardStyle(activeTheme)}>
               <Users size={40} color={activeTheme.accentLight} style={{ marginBottom: '12px' }} />
